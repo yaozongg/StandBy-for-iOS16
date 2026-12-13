@@ -83,6 +83,89 @@ static BOOL SLSetHeySiriEnabled(BOOL on) {
 }
 @end
 
+#pragma mark - 屏幕常亮时长滑条：左右拖动，吸附到常用时长，最右边是“一直亮”
+
+@interface SLDurationCell : PSTableCell
+@property (nonatomic, strong) UISlider *slider;
+@property (nonatomic, strong) UILabel *valueLabel;
+@end
+
+@implementation SLDurationCell
+// 可选的时长（分钟），0 = 一直亮，放在最右边
+static NSArray<NSNumber *> *SLDurationStops(void) {
+	return @[@1, @2, @3, @5, @10, @15, @20, @30, @45, @60, @90, @120, @180, @240, @360, @480, @0];
+}
+
+static NSString *SLDurationText(NSInteger m) {
+	if (m <= 0) return @"一直亮";
+	if (m < 60) return [NSString stringWithFormat:@"%ld 分钟", (long)m];
+	if (m % 60 == 0) return [NSString stringWithFormat:@"%ld 小时", (long)(m / 60)];
+	return [NSString stringWithFormat:@"%.1f 小时", m / 60.0];
+}
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)rid specifier:(PSSpecifier *)spec {
+	if ((self = [super initWithStyle:UITableViewCellStyleDefault reuseIdentifier:rid specifier:spec])) {
+		self.selectionStyle = UITableViewCellSelectionStyleNone;
+		_valueLabel = [UILabel new];
+		_valueLabel.textAlignment = NSTextAlignmentRight;
+		_valueLabel.textColor = UIColor.secondaryLabelColor;
+		_valueLabel.font = [UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightRegular];
+		[self.contentView addSubview:_valueLabel];
+		_slider = [UISlider new];
+		_slider.minimumValue = 0;
+		_slider.maximumValue = SLDurationStops().count - 1;
+		_slider.minimumValueImage = [UIImage systemImageNamed:@"timer"];
+		_slider.maximumValueImage = [UIImage systemImageNamed:@"sun.max.fill"];
+		[_slider addTarget:self action:@selector(moved) forControlEvents:UIControlEventValueChanged];
+		[_slider addTarget:self action:@selector(done) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+		[self.contentView addSubview:_slider];
+	}
+	return self;
+}
+
+- (NSInteger)index {
+	NSInteger i = lround(self.slider.value);
+	return MIN(MAX(i, 0), (NSInteger)SLDurationStops().count - 1);
+}
+
+- (void)moved {
+	NSInteger i = self.index;
+	NSInteger m = SLDurationStops()[i].integerValue;
+	if (self.valueLabel.text && ![self.valueLabel.text isEqualToString:SLDurationText(m)])
+		[[UISelectionFeedbackGenerator new] selectionChanged];
+	self.valueLabel.text = SLDurationText(m);
+}
+
+- (void)done {
+	NSInteger i = self.index;
+	[self.slider setValue:i animated:YES]; // 吸附到刻度
+	SLSetPref(@"showDuration", SLDurationStops()[i]);
+}
+
+- (void)refreshCellContentsWithSpecifier:(PSSpecifier *)spec {
+	[super refreshCellContentsWithSpecifier:spec];
+	self.textLabel.text = spec.name;
+	NSInteger m = [SLPrefOrDefault(@"showDuration") integerValue];
+	NSUInteger i = [SLDurationStops() indexOfObject:@(m)];
+	if (i == NSNotFound) { // 旧设置值不在刻度上：取最接近的
+		i = 0;
+		for (NSUInteger k = 0; k + 1 < SLDurationStops().count; k++)
+			if (SLDurationStops()[k].integerValue <= m) i = k;
+	}
+	self.slider.value = i;
+	self.valueLabel.text = SLDurationText(SLDurationStops()[i].integerValue);
+}
+
+- (void)layoutSubviews {
+	[super layoutSubviews];
+	CGRect b = self.contentView.bounds;
+	CGFloat inset = self.separatorInset.left > 0 ? self.separatorInset.left : 20;
+	self.textLabel.frame = CGRectMake(inset, 10, b.size.width * 0.6, 26);
+	self.valueLabel.frame = CGRectMake(b.size.width * 0.5, 10, b.size.width * 0.5 - inset, 26);
+	self.slider.frame = CGRectMake(inset, 44, b.size.width - inset * 2, 34);
+}
+@end
+
 #pragma mark - 主页面
 
 @interface SLRootListController : PSListController <UIColorPickerViewControllerDelegate>
