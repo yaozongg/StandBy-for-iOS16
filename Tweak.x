@@ -531,9 +531,14 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 	UIDevice.currentDevice.batteryMonitoringEnabled = YES;
 	self.orientation = UIDeviceOrientationPortrait;
 	self.motion = [CMMotionManager new];
-	self.motion.accelerometerUpdateInterval = 0.5;
+	self.motion.accelerometerUpdateInterval = 0.2;
 	[NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(evaluate) userInfo:nil repeats:YES];
-	SLLog(@"started v0.6");
+	// 插上 / 拔掉电源（包括 MagSafe）时马上判断，不用等下一秒
+	[NSNotificationCenter.defaultCenter addObserverForName:UIDeviceBatteryStateDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+		SLLog(@"电源状态变化: %ld，锁屏=%d", (long)UIDevice.currentDevice.batteryState, [self isLocked]);
+		[self evaluate];
+	}];
+	SLLog(@"started v0.6.1");
 	SLDumpSiriAPIs();
 }
 
@@ -549,9 +554,11 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 			if (!d) return;
 			double x = d.acceleration.x, y = d.acceleration.y, z = d.acceleration.z;
 			if (fabs(z) > 0.8) return; // 平放：保持原判断
+			UIDeviceOrientation old = self.orientation;
 			if (x < -0.7) self.orientation = UIDeviceOrientationLandscapeLeft;
 			else if (x > 0.7) self.orientation = UIDeviceOrientationLandscapeRight;
 			else if (fabs(y) > 0.7) self.orientation = y < 0 ? UIDeviceOrientationPortrait : UIDeviceOrientationPortraitUpsideDown;
+			if (self.orientation != old) [self evaluate]; // 横过来 / 竖起来时马上判断
 		}];
 	} else if (!wanted && self.motion.accelerometerActive) {
 		[self.motion stopAccelerometerUpdates];
@@ -903,7 +910,8 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 		free(ms);
 		SLLog(@"Siri 关闭接口: %@", [found componentsJoinedByString:@", "]);
 	}
-	for (NSString *n in @[@"dismissAssistantViewIfNecessary", @"dismissAssistant", @"dismissSiri"]) {
+	// iOS 16.2 上实际存在的是 dismissAssistantViewInEverySceneIfNecessary（见日志）
+	for (NSString *n in @[@"dismissAssistantViewInEverySceneIfNecessary", @"dismissAssistantViewIfNecessary"]) {
 		SEL sel = NSSelectorFromString(n);
 		if ([a respondsToSelector:sel]) { ((void (*)(id, SEL))objc_msgSend)(a, sel); SLLog(@"调用 %@", n); return; }
 	}
