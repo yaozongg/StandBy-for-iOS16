@@ -4,6 +4,7 @@
 #import <UIKit/UIKit.h>
 #import <CoreMotion/CoreMotion.h>
 #import <AVFoundation/AVFoundation.h>
+#import <notify.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import "SLShared.h"
@@ -30,6 +31,7 @@ static void SLLog(NSString *fmt, ...) {
 static BOOL gEnabled, gRequireLock, gKeepAwake, gShowSeconds, gNightRed;
 static BOOL gGestures, gShowHints, gAntiBurnIn, gSiri, gSiriLandscape, gSiriAutoHide;
 static CGFloat gSiriScale;
+static NSInteger gShowDelay, gShowDuration; // 接入电源后几秒显示；屏幕常亮多少分钟（0 = 一直亮）
 static NSInteger gFace, gUse24h, gColorMode, gNightStart, gNightEnd;
 static CGFloat gClockScale, gStandbyBrightness, gNightBrightness;
 static NSInteger gNightOverride = -1; // 双击手动切换夜间模式：-1 跟随时间，0 强制关，1 强制开（退出待机后复位）
@@ -62,6 +64,8 @@ static void loadPrefs(void) {
 	gSiri = [SLPrefOrDefault(@"siri") boolValue];
 	gSiriLandscape = [SLPrefOrDefault(@"siriLandscape") boolValue];
 	gSiriAutoHide = [SLPrefOrDefault(@"siriAutoHide") boolValue];
+	gShowDelay = MAX([SLPrefOrDefault(@"showDelay") integerValue], 0);
+	gShowDuration = MAX([SLPrefOrDefault(@"showDuration") integerValue], 0);
 	gSiriScale = MIN(MAX([SLPrefOrDefault(@"siriScale") doubleValue], 0.4), 0.75);
 	gClockScale = MIN(MAX([SLPrefOrDefault(@"clockScale") doubleValue], 0.6), 1.3);
 	gStandbyBrightness = MIN(MAX([SLPrefOrDefault(@"standbyDim") doubleValue], 0.05), 1);
@@ -518,6 +522,8 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 @property (nonatomic, weak) UIWindow *siriWin;
 @property (nonatomic, strong) NSTimer *siriTimer;
 @property (nonatomic) NSInteger tick, toastSeq, barSeq;
+@property (nonatomic) BOOL wasCharging, awakeExpired;
+@property (nonatomic) CFAbsoluteTime chargeSince, awakeSince; // 开始充电的时间；最近一次亮屏 / 操作的时间
 @property (nonatomic) CGFloat dim, panStartBrightness, pinchStartScale; // dim：待机画面自身亮度 0.05–1
 @property (nonatomic, strong) UIView *dimView;
 @property (nonatomic) CGPoint burnOffset;
@@ -533,12 +539,18 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 	self.motion = [CMMotionManager new];
 	self.motion.accelerometerUpdateInterval = 0.2;
 	[NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(evaluate) userInfo:nil repeats:YES];
+	// 屏幕重新亮起时，常亮计时从头开始
+	int token = 0;
+	notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &token, dispatch_get_main_queue(), ^(int t) {
+		uint64_t blanked = 0; notify_get_state(t, &blanked);
+		if (!blanked && self.showing) { SLLog(@"屏幕亮起，重新计时"); [self keepAwake]; }
+	});
 	// 插上 / 拔掉电源（包括 MagSafe）时马上判断，不用等下一秒
 	[NSNotificationCenter.defaultCenter addObserverForName:UIDeviceBatteryStateDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
 		SLLog(@"电源状态变化: %ld，锁屏=%d", (long)UIDevice.currentDevice.batteryState, [self isLocked]);
 		[self evaluate];
 	}];
-	SLLog(@"started v0.6.1");
+	SLLog(@"started v0.7");
 	SLDumpSiriAPIs();
 }
 
@@ -553,11 +565,11 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 		[self.motion startAccelerometerUpdatesToQueue:NSOperationQueue.mainQueue withHandler:^(CMAccelerometerData *d, NSError *e) {
 			if (!d) return;
 			double x = d.acceleration.x, y = d.acceleration.y, z = d.acceleration.z;
-			if (fabs(z) > 0.8) return; // 平放：保持原判断
+			if (fabs(z) > 0.92) return; // 几乎平放：保持原判断
+			// 放宽判断：MagSafe 支架会让手机后仰，只比较横向和纵向哪个分量更大
 			UIDeviceOrientation old = self.orientation;
-			if (x < -0.7) self.orientation = UIDeviceOrientationLandscapeLeft;
-			else if (x > 0.7) self.orientation = UIDeviceOrientationLandscapeRight;
-			else if (fabs(y) > 0.7) self.orientation = y < 0 ? UIDeviceOrientationPortrait : UIDeviceOrientationPortraitUpsideDown;
+			if (fabs(x) > fabs(y) * 1.3 && fabs(x) > 0.3) self.orientation = x < 0 ? UIDeviceOrientationLandscapeLeft : UIDeviceOrientationLandscapeRight;
+			else if (fabs(y) > fabs(x) * 1.3 && fabs(y) > 0.3) self.orientation = y < 0 ? UIDeviceOrientationPortrait : UIDeviceOrientationPortraitUpsideDown;
 			if (self.orientation != old) [self evaluate]; // 横过来 / 竖起来时马上判断
 		}];
 	} else if (!wanted && self.motion.accelerometerActive) {
@@ -578,7 +590,15 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 	[self updateMotionWanted:(gEnabled && charging)];
 	BOOL landscape = UIDeviceOrientationIsLandscape(self.orientation);
 	if (!charging || !landscape) self.snoozed = NO;
-	BOOL want = gEnabled && charging && landscape && !self.snoozed && (!gRequireLock || [self isLocked]);
+	CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+	if (charging && !self.wasCharging) {
+		self.chargeSince = now;
+		// 到了设定的延迟时间准时再判断一次
+		if (gShowDelay > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((gShowDelay + 0.05) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self evaluate]; });
+	}
+	self.wasCharging = charging;
+	BOOL delayed = charging && now - self.chargeSince < gShowDelay;
+	BOOL want = gEnabled && charging && !delayed && landscape && !self.snoozed && (!gRequireLock || [self isLocked]);
 
 	if (want && !self.showing) [self show];
 	else if (!want && self.showing) [self hide];
@@ -591,7 +611,11 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 		} else if (!gAntiBurnIn) self.burnOffset = CGPointZero;
 		[self applyOrientation];
 		[self.standby refresh];
-		if (gKeepAwake && (self.tick % 5 == 0)) [self keepAwake];
+		// 常亮时长：到时间后不再重置自动锁定计时，屏幕按系统设置熄灭（待机画面不退出）
+		BOOL expired = gShowDuration > 0 && now - self.awakeSince > gShowDuration * 60;
+		if (expired && !self.awakeExpired) SLLog(@"到达常亮时长 %ld 分钟，允许息屏", (long)gShowDuration);
+		self.awakeExpired = expired;
+		if (gKeepAwake && !expired && (self.tick % 5 == 0)) [self resetIdleTimer];
 		self.tick++;
 	}
 }
@@ -1067,6 +1091,13 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 
 // 重置系统自动锁定计时器，让屏幕保持亮着（0.1.1 实测有效）。
 - (void)keepAwake {
+	// 用户操作 / 亮屏 / 进入待机：常亮计时从头开始
+	self.awakeSince = CFAbsoluteTimeGetCurrent();
+	self.awakeExpired = NO;
+	[self resetIdleTimer];
+}
+
+- (void)resetIdleTimer {
 	Class c = objc_getClass("SBIdleTimerGlobalCoordinator");
 	id coord = [c respondsToSelector:@selector(sharedInstance)] ? [c performSelector:@selector(sharedInstance)] : nil;
 	if ([coord respondsToSelector:@selector(resetIdleTimer)]) [coord performSelector:@selector(resetIdleTimer)];

@@ -46,6 +46,87 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
+			<string>“接入电源后显示”：插上电源或吸上 MagSafe 后，等这么久再出现待机画面。
+“屏幕常亮时长”：待机画面保持屏幕亮着的时间，到时间后屏幕按系统的自动锁定熄灭（待机不会退出）；点亮屏幕或在待机画面上操作会重新计时。</string>
+			<key>label</key>
+			<string>时间</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>defaults</key>
+			<string>com.local.standbylite</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>key</key>
+			<string>showDelay</string>
+			<key>label</key>
+			<string>接入电源后显示</string>
+			<key>validTitles</key>
+			<array>
+				<string>立即</string>
+				<string>1 秒</string>
+				<string>2 秒</string>
+				<string>3 秒</string>
+				<string>5 秒</string>
+				<string>10 秒</string>
+				<string>15 秒</string>
+				<string>30 秒</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+				<integer>2</integer>
+				<integer>3</integer>
+				<integer>5</integer>
+				<integer>10</integer>
+				<integer>15</integer>
+				<integer>30</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>defaults</key>
+			<string>com.local.standbylite</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>key</key>
+			<string>showDuration</string>
+			<key>label</key>
+			<string>屏幕常亮时长</string>
+			<key>validTitles</key>
+			<array>
+				<string>一直亮</string>
+				<string>1 分钟</string>
+				<string>5 分钟</string>
+				<string>10 分钟</string>
+				<string>15 分钟</string>
+				<string>30 分钟</string>
+				<string>1 小时</string>
+				<string>2 小时</string>
+				<string>4 小时</string>
+				<string>8 小时</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+				<integer>5</integer>
+				<integer>10</integer>
+				<integer>15</integer>
+				<integer>30</integer>
+				<integer>60</integer>
+				<integer>120</integer>
+				<integer>240</integer>
+				<integer>480</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
 			<string>左右滑：切换样式
 上下滑：切换颜色
 右侧边缘上下拖：调节亮度
