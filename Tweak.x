@@ -5,6 +5,7 @@
 #import <CoreMotion/CoreMotion.h>
 #import <AVFoundation/AVFoundation.h>
 #import <notify.h>
+#import <dlfcn.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import "SLShared.h"
@@ -31,6 +32,7 @@ static void SLLog(NSString *fmt, ...) {
 static BOOL gEnabled, gKeepAwake, gShowSeconds, gNightRed;
 static BOOL gGestures, gShowHints, gAntiBurnIn, gSiri, gSiriLandscape, gSiriAutoHide;
 static CGFloat gSiriScale;
+static NSInteger gTrigger; // 触发方式：0 MagSafe 充电，1 充电 + 横放，2 任何充电
 static NSInteger gShowDelay, gShowDuration; // 接入电源后几秒显示；屏幕常亮多少分钟（0 = 一直亮）
 static NSInteger gFace, gUse24h, gColorMode, gNightStart, gNightEnd;
 static CGFloat gClockScale, gStandbyBrightness, gNightBrightness;
@@ -63,6 +65,7 @@ static void loadPrefs(void) {
 	gSiri = [SLPrefOrDefault(@"siri") boolValue];
 	gSiriLandscape = [SLPrefOrDefault(@"siriLandscape") boolValue];
 	gSiriAutoHide = [SLPrefOrDefault(@"siriAutoHide") boolValue];
+	gTrigger = [SLPrefOrDefault(@"trigger") integerValue];
 	gShowDelay = MAX([SLPrefOrDefault(@"showDelay") integerValue], 0);
 	gShowDuration = MAX([SLPrefOrDefault(@"showDuration") integerValue], 0);
 	gSiriScale = MIN(MAX([SLPrefOrDefault(@"siriScale") doubleValue], 0.4), 0.75);
@@ -76,6 +79,85 @@ static BOOL SLIsNight(void) {
 	if (!gNightRed) return NO;
 	NSInteger h = [[NSCalendar currentCalendar] component:NSCalendarUnitHour fromDate:[NSDate date]];
 	return gNightStart > gNightEnd ? (h >= gNightStart || h < gNightEnd) : (h >= gNightStart && h < gNightEnd);
+}
+
+#pragma mark - 充电器类型（是否 MagSafe / 无线）
+
+// 通过 IOKit 读充电器信息：适配器详情里的 IsWireless / 描述，以及电池信息里和无线、适配器相关的字段
+static NSDictionary *SLAdapterDetails(void) {
+	static CFDictionaryRef (*copyDetails)(void);
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		void *h = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
+		if (h) copyDetails = (CFDictionaryRef (*)(void))dlsym(h, "IOPSCopyExternalPowerAdapterDetails");
+	});
+	if (!copyDetails) return nil;
+	CFDictionaryRef d = copyDetails();
+	return d ? (__bridge_transfer NSDictionary *)d : nil;
+}
+
+static NSDictionary *SLBatteryChargerInfo(void) {
+	typedef unsigned int io_t;
+	static CFMutableDictionaryRef (*matching)(const char *);
+	static io_t (*getService)(unsigned int, CFDictionaryRef);
+	static int (*copyProps)(io_t, CFMutableDictionaryRef *, CFAllocatorRef, unsigned int);
+	static int (*release)(io_t);
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		void *h = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
+		if (!h) return;
+		matching = dlsym(h, "IOServiceMatching");
+		getService = dlsym(h, "IOServiceGetMatchingService");
+		copyProps = dlsym(h, "IORegistryEntryCreateCFProperties");
+		release = dlsym(h, "IOObjectRelease");
+	});
+	if (!matching || !getService || !copyProps || !release) return nil;
+	io_t svc = getService(0, matching("AppleSmartBattery"));
+	if (!svc) return nil;
+	CFMutableDictionaryRef props = NULL;
+	copyProps(svc, &props, kCFAllocatorDefault, 0);
+	release(svc);
+	if (!props) return nil;
+	NSDictionary *all = (__bridge_transfer NSDictionary *)props;
+	NSMutableDictionary *out = [NSMutableDictionary dictionary];
+	for (NSString *k in all) {
+		NSString *l = k.lowercaseString;
+		if ([l containsString:@"wireless"] || [l containsString:@"inductive"] || [l containsString:@"magsafe"] ||
+		    [k isEqualToString:@"AdapterDetails"] || [k isEqualToString:@"ExternalConnected"] || [k isEqualToString:@"IsCharging"])
+			out[k] = all[k];
+	}
+	return out;
+}
+
+static BOOL SLLooksWireless(id obj) {
+	if ([obj isKindOfClass:NSDictionary.class]) {
+		NSDictionary *d = obj;
+		for (NSString *k in @[@"IsWireless", @"isWireless", @"Wireless"])
+			if ([d[k] respondsToSelector:@selector(boolValue)] && [d[k] boolValue]) return YES;
+		for (NSString *k in @[@"Description", @"Name", @"Manufacturer"]) {
+			NSString *v = [d[k] isKindOfClass:NSString.class] ? [d[k] lowercaseString] : nil;
+			if ([v containsString:@"wireless"] || [v containsString:@"magsafe"] || [v containsString:@"qi"] || [v containsString:@"inductive"]) return YES;
+		}
+	}
+	return NO;
+}
+
+// 当前是否在用 MagSafe / 无线充电
+static BOOL SLIsMagSafeCharging(NSString **diag) {
+	NSDictionary *adapter = SLAdapterDetails();
+	NSDictionary *batt = SLBatteryChargerInfo();
+	BOOL wireless = SLLooksWireless(adapter) || SLLooksWireless(batt[@"AdapterDetails"]);
+	for (NSString *k in batt) {
+		NSString *l = k.lowercaseString;
+		if (([l containsString:@"wireless"] || [l containsString:@"inductive"] || [l containsString:@"magsafe"]) &&
+		    [batt[k] isKindOfClass:NSNumber.class] && [batt[k] boolValue] && ![l containsString:@"capable"] && ![l containsString:@"support"]) wireless = YES;
+	}
+	if (diag) {
+		NSString *a = [[adapter description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+		NSString *b = [[batt description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+		*diag = [NSString stringWithFormat:@"适配器=%@ 电池=%@", a.length > 600 ? [a substringToIndex:600] : a, b.length > 900 ? [b substringToIndex:900] : b];
+	}
+	return wireless;
 }
 
 #pragma mark - Siri
@@ -523,6 +605,7 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 @property (nonatomic) NSInteger tick, toastSeq, barSeq;
 @property (nonatomic) BOOL wasCharging, awakeExpired;
 @property (nonatomic) UIDeviceOrientation lastLandscape;
+@property (nonatomic) BOOL onMagSafe; // 本次充电是否为 MagSafe / 无线
 @property (nonatomic, copy) NSString *lastAccel; // 最近一次加速度读数（诊断用）
 @property (nonatomic) CFAbsoluteTime lastAccelTime;
 @property (nonatomic) CFAbsoluteTime chargeSince, awakeSince; // 开始充电的时间；最近一次亮屏 / 操作的时间
@@ -563,7 +646,7 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 			[self evaluate];
 		});
 	}];
-	SLLog(@"started v0.8");
+	SLLog(@"started v0.8.1");
 	SLDumpSiriAPIs();
 }
 
@@ -611,6 +694,20 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 	if (o != self.orientation) { self.orientation = o; SLLog(@"系统方向通知: %ld", (long)o); [self evaluate]; }
 }
 
+// 判断充电器类型；MagSafe 握手需要一点时间，前 6 秒内每秒再确认一次
+- (void)checkCharger {
+	self.onMagSafe = NO;
+	for (int i = 0; i <= 6; i++) {
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+			if (![self isCharging]) return;
+			NSString *diag = nil;
+			BOOL mag = SLIsMagSafeCharging(&diag);
+			if (mag != self.onMagSafe || i == 0 || i == 6) SLLog(@"充电器检测(%d 秒): MagSafe=%d %@", i, mag, diag);
+			if (mag != self.onMagSafe) { self.onMagSafe = mag; [self evaluate]; }
+		});
+	}
+}
+
 - (BOOL)isLocked {
 	Class c = objc_getClass("SBLockScreenManager");
 	SBLockScreenManager *m = [c respondsToSelector:@selector(sharedInstance)] ? [c sharedInstance] : nil;
@@ -626,13 +723,17 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 	CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
 	if (charging && !self.wasCharging) {
 		self.chargeSince = now;
+		[self checkCharger];
 		// 到了设定的延迟时间准时再判断一次
 		if (gShowDelay > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((gShowDelay + 0.05) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self evaluate]; });
 	}
 	self.wasCharging = charging;
 	BOOL delayed = charging && now - self.chargeSince < gShowDelay;
-	// 触发条件：只要在充电（系统显示充电标识）就显示，锁不锁屏、横不横放都一样
-	BOOL want = gEnabled && charging && !delayed && !self.snoozed;
+	// 触发条件：在充电（锁不锁屏都行），再按设置要求 MagSafe / 横放 / 无额外要求
+	BOOL trigger = gTrigger == 0 ? self.onMagSafe
+	             : gTrigger == 1 ? UIDeviceOrientationIsLandscape(self.orientation)
+	             : YES;
+	BOOL want = gEnabled && charging && !delayed && !self.snoozed && trigger;
 
 	if (want && !self.showing) [self show];
 	else if (!want && self.showing) [self hide];

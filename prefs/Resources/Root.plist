@@ -8,7 +8,11 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>接上电源或 MagSafe、出现充电标识后，就会显示待机画面并保持屏幕常亮，锁屏和解锁状态都会显示。拔掉电源退出；长按可暂时关闭，直到下次接上电源。</string>
+			<string>触发方式：
+· MagSafe 充电：吸上 MagSafe（或其他无线充电）出现充电标识后显示，用数据线充电不显示。
+· 充电 + 横放：任何方式充电且手机横放时显示（识别不出 MagSafe 时用这个）。
+· 任何充电：只要在充电就显示。
+锁屏和解锁状态都会显示；拔掉电源退出；长按可暂时关闭，直到下次接上电源。</string>
 			<key>label</key>
 			<string>基本</string>
 		</dict>
@@ -21,6 +25,26 @@
 			<string>enabled</string>
 			<key>label</key>
 			<string>启用待机显示</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSegmentCell</string>
+			<key>defaults</key>
+			<string>com.local.standbylite</string>
+			<key>key</key>
+			<string>trigger</string>
+			<key>validTitles</key>
+			<array>
+				<string>MagSafe 充电</string>
+				<string>充电 + 横放</string>
+				<string>任何充电</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+				<integer>2</integer>
+			</array>
 		</dict>
 		<dict>
 			<key>cell</key>
