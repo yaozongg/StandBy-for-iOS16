@@ -523,6 +523,8 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 @property (nonatomic, strong) NSTimer *siriTimer;
 @property (nonatomic) NSInteger tick, toastSeq, barSeq;
 @property (nonatomic) BOOL wasCharging, awakeExpired;
+@property (nonatomic, copy) NSString *lastAccel; // 最近一次加速度读数（诊断用）
+@property (nonatomic) CFAbsoluteTime lastAccelTime;
 @property (nonatomic) CFAbsoluteTime chargeSince, awakeSince; // 开始充电的时间；最近一次亮屏 / 操作的时间
 @property (nonatomic) CGFloat dim, panStartBrightness, pinchStartScale; // dim：待机画面自身亮度 0.05–1
 @property (nonatomic, strong) UIView *dimView;
@@ -539,18 +541,29 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 	self.motion = [CMMotionManager new];
 	self.motion.accelerometerUpdateInterval = 0.2;
 	[NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(evaluate) userInfo:nil repeats:YES];
+	[UIDevice.currentDevice beginGeneratingDeviceOrientationNotifications];
+	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(deviceOrientationChanged) name:UIDeviceOrientationDidChangeNotification object:nil];
 	// 屏幕重新亮起时，常亮计时从头开始
 	int token = 0;
 	notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &token, dispatch_get_main_queue(), ^(int t) {
 		uint64_t blanked = 0; notify_get_state(t, &blanked);
-		if (!blanked && self.showing) { SLLog(@"屏幕亮起，重新计时"); [self keepAwake]; }
+		if (blanked) return;
+		[self restartMotion];
+		if (self.showing) { SLLog(@"屏幕亮起，重新计时"); [self keepAwake]; }
+		else [self evaluate];
 	});
 	// 插上 / 拔掉电源（包括 MagSafe）时马上判断，不用等下一秒
 	[NSNotificationCenter.defaultCenter addObserverForName:UIDeviceBatteryStateDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
-		SLLog(@"电源状态变化: %ld，锁屏=%d", (long)UIDevice.currentDevice.batteryState, [self isLocked]);
 		[self evaluate];
+		// 记录诊断：0.5 秒后（加速度计已启动）的朝向和最近一次读数
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+			SLLog(@"电源状态变化: %ld，锁屏=%d，朝向=%ld，加速度 %@（%.1f 秒前），显示=%d",
+				(long)UIDevice.currentDevice.batteryState, [self isLocked], (long)self.orientation,
+				self.lastAccel ?: @"无", self.lastAccelTime ? CFAbsoluteTimeGetCurrent() - self.lastAccelTime : -1, self.showing);
+			[self evaluate];
+		});
 	}];
-	SLLog(@"started v0.7");
+	SLLog(@"started v0.7.2");
 	SLDumpSiriAPIs();
 }
 
@@ -560,22 +573,42 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 }
 
 // 用加速度计判断物理朝向，不受"竖排方向锁定"影响；只在充电时开启以省电。
+// 根据一次重力读数更新朝向；平放（几乎水平）时保持原判断
+- (void)applyGravityX:(double)x y:(double)y z:(double)z {
+	self.lastAccel = [NSString stringWithFormat:@"x=%.2f y=%.2f z=%.2f", x, y, z];
+	self.lastAccelTime = CFAbsoluteTimeGetCurrent();
+	if (fabs(z) > 0.92) return;
+	// 放宽判断：MagSafe 支架会让手机后仰，只比较横向和纵向哪个分量更大
+	UIDeviceOrientation old = self.orientation;
+	if (fabs(x) > fabs(y) * 1.3 && fabs(x) > 0.3) self.orientation = x < 0 ? UIDeviceOrientationLandscapeLeft : UIDeviceOrientationLandscapeRight;
+	else if (fabs(y) > fabs(x) * 1.3 && fabs(y) > 0.3) self.orientation = y < 0 ? UIDeviceOrientationPortrait : UIDeviceOrientationPortraitUpsideDown;
+	if (self.orientation != old) [self evaluate]; // 横过来 / 竖起来时马上判断
+}
+
+// 加速度计只在充电时开着以省电。拔电时不再把朝向重置成竖放：
+// 锁屏熄屏时系统可能暂停推送加速度数据，保留最后的判断，再吸上 MagSafe 时姿势没变就能立刻显示。
 - (void)updateMotionWanted:(BOOL)wanted {
 	if (wanted && !self.motion.accelerometerActive && self.motion.accelerometerAvailable) {
 		[self.motion startAccelerometerUpdatesToQueue:NSOperationQueue.mainQueue withHandler:^(CMAccelerometerData *d, NSError *e) {
-			if (!d) return;
-			double x = d.acceleration.x, y = d.acceleration.y, z = d.acceleration.z;
-			if (fabs(z) > 0.92) return; // 几乎平放：保持原判断
-			// 放宽判断：MagSafe 支架会让手机后仰，只比较横向和纵向哪个分量更大
-			UIDeviceOrientation old = self.orientation;
-			if (fabs(x) > fabs(y) * 1.3 && fabs(x) > 0.3) self.orientation = x < 0 ? UIDeviceOrientationLandscapeLeft : UIDeviceOrientationLandscapeRight;
-			else if (fabs(y) > fabs(x) * 1.3 && fabs(y) > 0.3) self.orientation = y < 0 ? UIDeviceOrientationPortrait : UIDeviceOrientationPortraitUpsideDown;
-			if (self.orientation != old) [self evaluate]; // 横过来 / 竖起来时马上判断
+			if (d) [self applyGravityX:d.acceleration.x y:d.acceleration.y z:d.acceleration.z];
 		}];
 	} else if (!wanted && self.motion.accelerometerActive) {
 		[self.motion stopAccelerometerUpdates];
-		self.orientation = UIDeviceOrientationPortrait;
 	}
+}
+
+// 亮屏时重启加速度计，确保拿到新数据
+- (void)restartMotion {
+	if (!self.motion.accelerometerActive) return;
+	[self.motion stopAccelerometerUpdates];
+	[self updateMotionWanted:YES];
+}
+
+// 第二个朝向来源：系统的设备方向通知（加速度计没数据时也能判断）
+- (void)deviceOrientationChanged {
+	UIDeviceOrientation o = UIDevice.currentDevice.orientation;
+	if (!UIDeviceOrientationIsValidInterfaceOrientation(o)) return; // 平放 / 未知：保持原判断
+	if (o != self.orientation) { self.orientation = o; SLLog(@"系统方向通知: %ld", (long)o); [self evaluate]; }
 }
 
 - (BOOL)isLocked {
