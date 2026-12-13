@@ -1,6 +1,6 @@
 Package: com.local.standbylite
 Name: StandByLite
-Version: 0.7.2
+Version: 0.8.0
 Architecture: iphoneos-arm64e
 Description: iOS 17 StandBy-style landscape clock while charging, for iOS 16.
 Maintainer: local

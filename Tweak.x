@@ -28,7 +28,7 @@ static void SLLog(NSString *fmt, ...) {
 
 #pragma mark - 设置
 
-static BOOL gEnabled, gRequireLock, gKeepAwake, gShowSeconds, gNightRed;
+static BOOL gEnabled, gKeepAwake, gShowSeconds, gNightRed;
 static BOOL gGestures, gShowHints, gAntiBurnIn, gSiri, gSiriLandscape, gSiriAutoHide;
 static CGFloat gSiriScale;
 static NSInteger gShowDelay, gShowDuration; // 接入电源后几秒显示；屏幕常亮多少分钟（0 = 一直亮）
@@ -46,7 +46,6 @@ static void SLStorePref(NSString *key, id value) {
 static void loadPrefs(void) {
 	CFPreferencesAppSynchronize(kSLDomain);
 	gEnabled = [SLPrefOrDefault(@"enabled") boolValue];
-	gRequireLock = [SLPrefOrDefault(@"requireLock") boolValue];
 	gKeepAwake = [SLPrefOrDefault(@"keepAwake") boolValue];
 	gShowSeconds = [SLPrefOrDefault(@"showSeconds") boolValue];
 	gNightRed = [SLPrefOrDefault(@"nightRed") boolValue];
@@ -523,6 +522,7 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 @property (nonatomic, strong) NSTimer *siriTimer;
 @property (nonatomic) NSInteger tick, toastSeq, barSeq;
 @property (nonatomic) BOOL wasCharging, awakeExpired;
+@property (nonatomic) UIDeviceOrientation lastLandscape;
 @property (nonatomic, copy) NSString *lastAccel; // 最近一次加速度读数（诊断用）
 @property (nonatomic) CFAbsoluteTime lastAccelTime;
 @property (nonatomic) CFAbsoluteTime chargeSince, awakeSince; // 开始充电的时间；最近一次亮屏 / 操作的时间
@@ -563,7 +563,7 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 			[self evaluate];
 		});
 	}];
-	SLLog(@"started v0.7.2");
+	SLLog(@"started v0.8");
 	SLDumpSiriAPIs();
 }
 
@@ -621,8 +621,8 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 	if (!self.started) return;
 	BOOL charging = [self isCharging];
 	[self updateMotionWanted:(gEnabled && charging)];
-	BOOL landscape = UIDeviceOrientationIsLandscape(self.orientation);
-	if (!charging || !landscape) self.snoozed = NO;
+	// 长按暂时关闭后，拔掉电源再接上才会恢复
+	if (!charging) self.snoozed = NO;
 	CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
 	if (charging && !self.wasCharging) {
 		self.chargeSince = now;
@@ -631,7 +631,8 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 	}
 	self.wasCharging = charging;
 	BOOL delayed = charging && now - self.chargeSince < gShowDelay;
-	BOOL want = gEnabled && charging && !delayed && landscape && !self.snoozed && (!gRequireLock || [self isLocked]);
+	// 触发条件：只要在充电（系统显示充电标识）就显示，锁不锁屏、横不横放都一样
+	BOOL want = gEnabled && charging && !delayed && !self.snoozed;
 
 	if (want && !self.showing) [self show];
 	else if (!want && self.showing) [self hide];
@@ -745,7 +746,9 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 // SpringBoard 在 iPhone 上固定竖屏，这里手动把横向内容旋转过来。
 - (void)applyOrientation {
 	CGRect screen = UIScreen.mainScreen.bounds;
-	CGFloat angle = self.orientation == UIDeviceOrientationLandscapeLeft ? M_PI_2 : -M_PI_2;
+	// 朝向只决定画面往哪边转：横放时跟着手机，竖放 / 平放时沿用上次的横向方向
+	if (UIDeviceOrientationIsLandscape(self.orientation)) self.lastLandscape = self.orientation;
+	CGFloat angle = self.lastLandscape == UIDeviceOrientationLandscapeRight ? -M_PI_2 : M_PI_2;
 	self.standby.transform = CGAffineTransformIdentity;
 	self.standby.bounds = CGRectMake(0, 0, screen.size.height, screen.size.width);
 	self.standby.center = CGPointMake(CGRectGetMidX(screen) + self.burnOffset.x, CGRectGetMidY(screen) + self.burnOffset.y);
@@ -877,7 +880,7 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 	// 所以默认比例 0.5 时有效内容正好占满横屏高度；比例可在设置里调
 	CGFloat scale = gSiriScale * (P.height > 0 ? 812.0 / P.height : 1) * (H / 375.0);
 	CGFloat colW = P.width * scale;
-	CGFloat angle = self.orientation == UIDeviceOrientationLandscapeLeft ? M_PI_2 : -M_PI_2;
+	CGFloat angle = self.lastLandscape == UIDeviceOrientationLandscapeRight ? -M_PI_2 : M_PI_2;
 
 	// 横屏坐标里小窗中心：靠右，上下居中；再换算回竖屏窗口坐标
 	CGFloat dx = (W / 2 - colW / 2 - 16), dy = 0;

@@ -8,7 +8,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>充电时把手机横放，会自动显示待机画面并保持屏幕常亮。</string>
+			<string>接上电源或 MagSafe、出现充电标识后，就会显示待机画面并保持屏幕常亮，锁屏和解锁状态都会显示。拔掉电源退出；长按可暂时关闭，直到下次接上电源。</string>
 			<key>label</key>
 			<string>基本</string>
 		</dict>
@@ -21,16 +21,6 @@
 			<string>enabled</string>
 			<key>label</key>
 			<string>启用待机显示</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>defaults</key>
-			<string>com.local.standbylite</string>
-			<key>key</key>
-			<string>requireLock</string>
-			<key>label</key>
-			<string>仅在锁屏时显示</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -107,7 +97,7 @@
 双指捏合：放大 / 缩小时钟
 单击：打开控制栏（夜间、秒、12/24 小时、亮度）
 双击：开关夜间模式
-长按：暂时关闭待机（拔掉电源或竖过来后恢复）</string>
+长按：暂时关闭待机（下次接上电源时恢复）</string>
 			<key>label</key>
 			<string>手势</string>
 		</dict>

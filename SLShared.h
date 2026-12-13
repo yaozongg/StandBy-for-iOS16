@@ -58,7 +58,7 @@ static inline void SLSetPref(NSString *key, id value) {
 // 默认值（插件和设置页必须一致）
 static inline NSDictionary *SLDefaults(void) {
 	return @{
-		@"enabled": @YES, @"requireLock": @YES, @"keepAwake": @YES,
+		@"enabled": @YES, @"keepAwake": @YES,
 		@"face": @(SLFaceClockDate), @"showSeconds": @NO, @"use24h": @2, // 2 = 跟随系统
 		@"colorMode": @(SLColorWhite),
 		@"mainColor": @"#FFFFFF", @"accentColor": @"#34C759", @"bgColor": @"#000000",
