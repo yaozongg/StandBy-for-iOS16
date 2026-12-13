@@ -32,7 +32,7 @@ static void SLLog(NSString *fmt, ...) {
 static BOOL gEnabled, gKeepAwake, gShowSeconds, gNightRed;
 static BOOL gGestures, gShowHints, gAntiBurnIn, gSiri, gSiriLandscape, gSiriAutoHide;
 static CGFloat gSiriScale;
-static NSInteger gTrigger; // 触发方式：0 MagSafe 充电，1 充电 + 横放，2 任何充电
+static NSInteger gTrigger; // 触发方式：0 MagSafe 充电或锁屏横放充电，1 充电 + 横放，2 任何充电
 static NSInteger gShowDelay, gShowDuration; // 接入电源后几秒显示；屏幕常亮多少分钟（0 = 一直亮）
 static NSInteger gFace, gUse24h, gColorMode, gNightStart, gNightEnd;
 static CGFloat gClockScale, gStandbyBrightness, gNightBrightness;
@@ -646,7 +646,7 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 			[self evaluate];
 		});
 	}];
-	SLLog(@"started v0.8.1");
+	SLLog(@"started v0.8.2");
 	SLDumpSiriAPIs();
 }
 
@@ -730,8 +730,10 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 	self.wasCharging = charging;
 	BOOL delayed = charging && now - self.chargeSince < gShowDelay;
 	// 触发条件：在充电（锁不锁屏都行），再按设置要求 MagSafe / 横放 / 无额外要求
-	BOOL trigger = gTrigger == 0 ? self.onMagSafe
-	             : gTrigger == 1 ? UIDeviceOrientationIsLandscape(self.orientation)
+	BOOL landscape = UIDeviceOrientationIsLandscape(self.orientation);
+	// 默认（0）：MagSafe 充电时显示（锁不锁屏都行）；另外锁屏时横放充电也显示
+	BOOL trigger = gTrigger == 0 ? (self.onMagSafe || (landscape && [self isLocked]))
+	             : gTrigger == 1 ? landscape
 	             : YES;
 	BOOL want = gEnabled && charging && !delayed && !self.snoozed && trigger;
 

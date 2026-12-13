@@ -9,10 +9,10 @@
 			<string>PSGroupCell</string>
 			<key>footerText</key>
 			<string>触发方式：
-· MagSafe 充电：吸上 MagSafe（或其他无线充电）出现充电标识后显示，用数据线充电不显示。
-· 充电 + 横放：任何方式充电且手机横放时显示（识别不出 MagSafe 时用这个）。
+· MagSafe / 锁屏横放（默认）：吸上 MagSafe 出现充电标识就显示（锁不锁屏都行）；用其他方式充电时，锁屏并横放也会显示。
+· 充电 + 横放：任何方式充电且手机横放时显示。
 · 任何充电：只要在充电就显示。
-锁屏和解锁状态都会显示；拔掉电源退出；长按可暂时关闭，直到下次接上电源。</string>
+拔掉电源退出；长按可暂时关闭，直到下次接上电源。</string>
 			<key>label</key>
 			<string>基本</string>
 		</dict>
@@ -35,7 +35,7 @@
 			<string>trigger</string>
 			<key>validTitles</key>
 			<array>
-				<string>MagSafe 充电</string>
+				<string>MagSafe / 锁屏横放</string>
 				<string>充电 + 横放</string>
 				<string>任何充电</string>
 			</array>
