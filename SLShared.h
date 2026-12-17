@@ -64,7 +64,7 @@ static inline NSDictionary *SLDefaults(void) {
 		@"mainColor": @"#FFFFFF", @"accentColor": @"#34C759", @"bgColor": @"#000000",
 		@"nightRed": @YES, @"nightStart": @22, @"nightEnd": @7,
 		@"gestures": @YES, @"showHints": @YES, @"antiBurnIn": @YES, @"clockScale": @1.0,
-		@"standbyDim": @1.0, @"nightDim": @0.35, @"siri": @YES, @"siriLandscape": @YES, @"siriAutoHide": @YES, @"siriScale": @0.5, @"showDelay": @0, @"trigger": @0, @"showDuration": @0,
+		@"standbyDim": @1.0, @"nightDim": @0.35, @"siri": @YES, @"siriLandscape": @YES, @"siriAutoHide": @YES, @"siriScale": @0.5, @"showDelay": @3, @"trigger": @0, @"showDuration": @0,
 	};
 }
 

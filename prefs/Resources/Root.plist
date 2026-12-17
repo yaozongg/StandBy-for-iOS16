@@ -9,10 +9,12 @@
 			<string>PSGroupCell</string>
 			<key>footerText</key>
 			<string>触发方式：
-· MagSafe / 锁屏横放（默认）：吸上 MagSafe 出现充电标识就显示（锁不锁屏都行）；用其他方式充电时，锁屏并横放也会显示。
-· 充电 + 横放：任何方式充电且手机横放时显示。
+· MagSafe / 锁屏横放（默认）：吸上 MagSafe 就显示；其他方式充电时，锁屏并横放也会显示。
+· MagSafe + 横放：吸上 MagSafe 并且横放才显示。
+· 充电 + 横放：任何方式充电且横放时显示。
 · 任何充电：只要在充电就显示。
-拔掉电源退出；长按可暂时关闭，直到下次接上电源。</string>
+· 横放即显示：不用充电，锁屏或在主屏幕时横放就显示（在 App 里横屏看视频不会弹出）。
+充电方式下拔掉电源退出，“横放即显示”竖起来退出；长按可暂时关闭。</string>
 			<key>label</key>
 			<string>基本</string>
 		</dict>
@@ -28,22 +30,38 @@
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSSegmentCell</string>
+			<string>PSLinkListCell</string>
 			<key>defaults</key>
 			<string>com.local.standbylite</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
 			<key>key</key>
 			<string>trigger</string>
+			<key>label</key>
+			<string>触发方式</string>
 			<key>validTitles</key>
 			<array>
 				<string>MagSafe / 锁屏横放</string>
+				<string>MagSafe + 横放</string>
 				<string>充电 + 横放</string>
 				<string>任何充电</string>
+				<string>横放即显示（无需充电）</string>
 			</array>
 			<key>validValues</key>
 			<array>
 				<integer>0</integer>
+				<integer>3</integer>
 				<integer>1</integer>
 				<integer>2</integer>
+				<integer>4</integer>
+			</array>
+			<key>shortTitles</key>
+			<array>
+				<string>MagSafe/锁屏横放</string>
+				<string>MagSafe+横放</string>
+				<string>充电+横放</string>
+				<string>任何充电</string>
+				<string>横放即显示</string>
 			</array>
 		</dict>
 		<dict>
@@ -60,7 +78,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>“接入电源后显示”：插上电源或吸上 MagSafe 后，等这么久再出现待机画面。
+			<string>“满足条件后显示”：和原版一样，条件满足（充电 / 横放）并且手机放稳不动这么久后才出现待机画面；拿在手里晃动时不会弹出。默认 3 秒。
 “屏幕常亮时长”：左右拖动滑条选择 1 分钟～8 小时，拖到最右边是“一直亮”。待机画面保持屏幕亮着的时间，到时间后屏幕按系统的自动锁定熄灭（待机不会退出）；点亮屏幕或在待机画面上操作会重新计时。</string>
 			<key>label</key>
 			<string>时间</string>
@@ -75,13 +93,13 @@
 			<key>key</key>
 			<string>showDelay</string>
 			<key>label</key>
-			<string>接入电源后显示</string>
+			<string>满足条件后显示</string>
 			<key>validTitles</key>
 			<array>
 				<string>立即</string>
 				<string>1 秒</string>
 				<string>2 秒</string>
-				<string>3 秒</string>
+				<string>3 秒（接近原版）</string>
 				<string>5 秒</string>
 				<string>10 秒</string>
 				<string>15 秒</string>

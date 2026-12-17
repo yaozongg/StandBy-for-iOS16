@@ -32,7 +32,7 @@ static void SLLog(NSString *fmt, ...) {
 static BOOL gEnabled, gKeepAwake, gShowSeconds, gNightRed;
 static BOOL gGestures, gShowHints, gAntiBurnIn, gSiri, gSiriLandscape, gSiriAutoHide;
 static CGFloat gSiriScale;
-static NSInteger gTrigger; // 触发方式：0 MagSafe 充电或锁屏横放充电，1 充电 + 横放，2 任何充电
+static NSInteger gTrigger; // 触发方式：0 MagSafe 或锁屏横放充电，1 充电 + 横放，2 任何充电，3 MagSafe + 横放，4 横放即显示（无需充电）
 static NSInteger gShowDelay, gShowDuration; // 接入电源后几秒显示；屏幕常亮多少分钟（0 = 一直亮）
 static NSInteger gFace, gUse24h, gColorMode, gNightStart, gNightEnd;
 static CGFloat gClockScale, gStandbyBrightness, gNightBrightness;
@@ -608,6 +608,8 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 @property (nonatomic) BOOL onMagSafe; // 本次充电是否为 MagSafe / 无线
 @property (nonatomic, copy) NSString *lastAccel; // 最近一次加速度读数（诊断用）
 @property (nonatomic) CFAbsoluteTime lastAccelTime;
+@property (nonatomic) double gx, gy, gz; // 上一次重力读数，用来判断手机是否放稳
+@property (nonatomic) CFAbsoluteTime lastMoveTime, condSince; // 最近一次晃动的时间；触发条件开始成立的时间（0 = 不成立）
 @property (nonatomic) CFAbsoluteTime chargeSince, awakeSince; // 开始充电的时间；最近一次亮屏 / 操作的时间
 @property (nonatomic) CGFloat dim, panStartBrightness, pinchStartScale; // dim：待机画面自身亮度 0.05–1
 @property (nonatomic, strong) UIView *dimView;
@@ -646,7 +648,7 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 			[self evaluate];
 		});
 	}];
-	SLLog(@"started v0.8.2");
+	SLLog(@"started v0.9.0");
 	SLDumpSiriAPIs();
 }
 
@@ -659,7 +661,12 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 // 根据一次重力读数更新朝向；平放（几乎水平）时保持原判断
 - (void)applyGravityX:(double)x y:(double)y z:(double)z {
 	self.lastAccel = [NSString stringWithFormat:@"x=%.2f y=%.2f z=%.2f", x, y, z];
-	self.lastAccelTime = CFAbsoluteTimeGetCurrent();
+	CFAbsoluteTime t = CFAbsoluteTimeGetCurrent();
+	// 和原版一样要求手机放稳：重力方向变化超过约 0.08g 就算在动
+	double d = fabs(x - self.gx) + fabs(y - self.gy) + fabs(z - self.gz);
+	if (!self.lastAccelTime || d > 0.08) self.lastMoveTime = t;
+	self.gx = x; self.gy = y; self.gz = z;
+	self.lastAccelTime = t;
 	if (fabs(z) > 0.92) return;
 	// 放宽判断：MagSafe 支架会让手机后仰，只比较横向和纵向哪个分量更大
 	UIDeviceOrientation old = self.orientation;
@@ -714,28 +721,49 @@ static UIFont *roundedFont(CGFloat size, UIFontWeight w) {
 	return [m respondsToSelector:@selector(isUILocked)] ? [m isUILocked] : YES;
 }
 
+// 解锁状态下是否有 App 在前台（在主屏幕时为 NO）
+- (BOOL)appInForeground {
+	UIApplication *app = UIApplication.sharedApplication;
+	SEL s = NSSelectorFromString(@"_accessibilityFrontMostApplication");
+	return [app respondsToSelector:s] && [app performSelector:s] != nil;
+}
+
 - (void)evaluate {
 	if (!self.started) return;
 	BOOL charging = [self isCharging];
-	[self updateMotionWanted:(gEnabled && charging)];
-	// 长按暂时关闭后，拔掉电源再接上才会恢复
-	if (!charging) self.snoozed = NO;
+	BOOL noCharge = gTrigger == 4; // 横放即显示：不需要充电
+	[self updateMotionWanted:(gEnabled && (charging || noCharge))];
+	BOOL landscape = UIDeviceOrientationIsLandscape(self.orientation);
+	// 长按暂时关闭后，拔掉电源再接上才会恢复（横放即显示：竖起来再横过去就恢复）
+	if (noCharge ? !landscape : !charging) self.snoozed = NO;
 	CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
 	if (charging && !self.wasCharging) {
 		self.chargeSince = now;
+		self.lastMoveTime = now; // 刚插上 / 吸上时手机多半在动，从这一刻起算放稳时间
 		[self checkCharger];
-		// 到了设定的延迟时间准时再判断一次
-		if (gShowDelay > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((gShowDelay + 0.05) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self evaluate]; });
 	}
 	self.wasCharging = charging;
-	BOOL delayed = charging && now - self.chargeSince < gShowDelay;
-	// 触发条件：在充电（锁不锁屏都行），再按设置要求 MagSafe / 横放 / 无额外要求
-	BOOL landscape = UIDeviceOrientationIsLandscape(self.orientation);
-	// 默认（0）：MagSafe 充电时显示（锁不锁屏都行）；另外锁屏时横放充电也显示
-	BOOL trigger = gTrigger == 0 ? (self.onMagSafe || (landscape && [self isLocked]))
-	             : gTrigger == 1 ? landscape
-	             : YES;
-	BOOL want = gEnabled && charging && !delayed && !self.snoozed && trigger;
+	BOOL trigger;
+	switch (gTrigger) {
+		case 1: trigger = charging && landscape; break;                                  // 充电 + 横放
+		case 2: trigger = charging; break;                                               // 任何充电
+		case 3: trigger = charging && self.onMagSafe && landscape; break;                // MagSafe + 横放
+		case 4: trigger = landscape && ([self isLocked] || ![self appInForeground]); break; // 横放即显示（App 里横屏不弹）
+		default: trigger = charging && (self.onMagSafe || (landscape && [self isLocked])); // MagSafe / 锁屏横放
+	}
+	// 显示时机参考原版：条件成立并且手机放稳不动满 N 秒后才出现；已经显示时不受晃动影响
+	BOOL cond = gEnabled && !self.snoozed && trigger;
+	if (!cond) self.condSince = 0;
+	else if (!self.condSince) self.condSince = now;
+	BOOL want;
+	if (self.showing) want = cond;
+	else {
+		CFAbsoluteTime readyAt = MAX(self.condSince, self.lastMoveTime) + gShowDelay;
+		want = cond && now >= readyAt;
+		// 计时器每秒判断一次；还差不到一秒时补一次准时判断
+		if (cond && !want && readyAt - now < 1.0)
+			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((readyAt - now + 0.02) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self evaluate]; });
+	}
 
 	if (want && !self.showing) [self show];
 	else if (!want && self.showing) [self hide];
